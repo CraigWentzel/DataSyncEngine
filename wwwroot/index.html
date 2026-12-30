@@ -1,0 +1,284 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Data Sync & Reconciliation Engine</title>
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            font-family: Arial, sans-serif;
+            background: #f2f5fa;
+            color: #14263d;
+        }
+
+        header {
+            background: #163b63;
+            color: white;
+            padding: 22px;
+        }
+
+            header h1 {
+                margin: 0 0 4px 0;
+                font-size: 24px;
+            }
+
+            header p {
+                margin: 0;
+                opacity: 0.85;
+                font-size: 14px;
+            }
+
+        main {
+            max-width: 1120px;
+            margin: 24px auto;
+            padding: 0 16px;
+        }
+
+        .panel {
+            background: white;
+            padding: 20px;
+            border-radius: 12px;
+            box-shadow: 0 3px 14px #14263d16;
+            margin-bottom: 18px;
+        }
+
+        .stats {
+            display: flex;
+            gap: 16px;
+            flex-wrap: wrap;
+        }
+
+            .stats .panel {
+                flex: 1;
+                min-width: 180px;
+            }
+
+        .number {
+            font-size: 28px;
+            font-weight: bold;
+            margin-top: 8px;
+        }
+
+        .toolbar {
+            display: flex;
+            gap: 10px;
+            align-items: center;
+            flex-wrap: wrap;
+            margin-bottom: 12px;
+        }
+
+        button {
+            background: #1269ad;
+            color: white;
+            border: 0;
+            padding: 10px 16px;
+            border-radius: 8px;
+            cursor: pointer;
+            font-weight: bold;
+        }
+
+            button.secondary {
+                background: #1e7e34;
+            }
+
+            button.small {
+                padding: 5px 10px;
+                font-size: 12px;
+                background: #a12a2a;
+            }
+
+        .scroll {
+            overflow-x: auto;
+        }
+
+        table {
+            border-collapse: collapse;
+            width: 100%;
+            font-size: 14px;
+        }
+
+        th, td {
+            padding: 10px 12px;
+            text-align: left;
+            border-bottom: 1px solid #e2e8f0;
+        }
+
+        th {
+            background: #edf3f9;
+        }
+
+        .badge {
+            padding: 3px 8px;
+            border-radius: 12px;
+            font-size: 12px;
+            font-weight: bold;
+        }
+
+        .Completed {
+            background: #dcfce7;
+            color: #166534;
+        }
+
+        .CompletedWithErrors {
+            background: #fef3c7;
+            color: #92400e;
+        }
+
+        .Failed {
+            background: #fee2e2;
+            color: #991b1b;
+        }
+
+        .error {
+            color: #a12a2a;
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+    <header>
+        <h1>Automated Data Sync &amp; Reconciliation Engine</h1>
+        <p>Background folder watcher &amp; transactional SQL Server ingestion monitor</p>
+    </header>
+    <main>
+        <div class="stats">
+            <section class="panel"><strong>Total Runs</strong><div class="number" id="totalRuns">-</div></section>
+            <section class="panel"><strong>Rows Synced</strong><div class="number" id="rowsSynced">-</div></section>
+            <section class="panel"><strong>Rows Rejected</strong><div class="number" id="rowsRejected">-</div></section>
+            <section class="panel"><strong>Synced Invoices</strong><div class="number" id="invoiceCount">-</div></section>
+        </div>
+
+        <section class="panel">
+            <div class="toolbar">
+                <button type="button" id="refreshBtn">Refresh Dashboard</button>
+                <button type="button" class="secondary" id="simulateBtn">Simulate CSV Drop</button>
+                <button type="button" id="fixBtn">Simulate Correction Batch</button>
+                <span id="statusMsg" role="status" aria-live="polite">Ready.</span>
+            </div>
+
+            <h3>Job Run History</h3>
+            <div class="scroll">
+                <table>
+                    <thead>
+                        <tr><th>Run ID</th><th>File Name</th><th>Total</th><th>Synced</th><th>Rejected</th><th>Status</th><th>Action</th></tr>
+                    </thead>
+                    <tbody id="runsBody"></tbody>
+                </table>
+            </div>
+        </section>
+
+        <section class="panel" id="errorPanel" style="display:none;">
+            <h3 id="errorTitle">Row Rejection Details</h3>
+            <div class="scroll">
+                <table>
+                    <thead><tr><th>Line #</th><th>Rejection Reason</th><th>Raw CSV Line</th></tr></thead>
+                    <tbody id="errorsBody"></tbody>
+                </table>
+            </div>
+        </section>
+
+        <section class="panel">
+            <h3>Recently Synced Invoices</h3>
+            <div class="scroll">
+                <table>
+                    <thead><tr><th>Invoice #</th><th>Supplier</th><th>Invoice Date</th><th>Amount</th><th>Imported (UTC)</th></tr></thead>
+                    <tbody id="invoicesBody"></tbody>
+                </table>
+            </div>
+        </section>
+    </main>
+    <script>
+const statusMsg = document.getElementById('statusMsg');
+
+async function loadDashboard() {
+  try {
+    const [runsRes, invRes] = await Promise.all([
+      fetch('/api/sync/runs'),
+      fetch('/api/sync/invoices')
+    ]);
+    if (!runsRes.ok || !invRes.ok) throw new Error('API returned HTTP 503');
+
+    const runs = await runsRes.json();
+    const invoices = await invRes.json();
+
+    document.getElementById('totalRuns').textContent = runs.length;
+    document.getElementById('rowsSynced').textContent = runs.reduce((s, r) => s + r.succeededRows, 0);
+    document.getElementById('rowsRejected').textContent = runs.reduce((s, r) => s + r.failedRows, 0);
+    document.getElementById('invoiceCount').textContent = invoices.length;
+
+    const runsBody = document.getElementById('runsBody');
+    runsBody.replaceChildren();
+    runs.forEach(r => {
+      const tr = document.createElement('tr');
+      tr.innerHTML = `<td>#${r.runId}</td><td>${r.fileName}</td><td>${r.totalRows}</td>` +
+        `<td>${r.succeededRows}</td><td>${r.failedRows}</td>` +
+        `<td><span class="badge ${r.status}">${r.status}</span></td><td></td>`;
+      if (r.failedRows > 0) {
+        const btn = document.createElement('button');
+        btn.className = 'small';
+        btn.textContent = 'View Errors';
+        btn.onclick = () => loadErrors(r.runId);
+        tr.lastElementChild.appendChild(btn);
+      }
+      runsBody.appendChild(tr);
+    });
+
+    const invBody = document.getElementById('invoicesBody');
+    invBody.replaceChildren();
+    invoices.forEach(inv => {
+      const tr = document.createElement('tr');
+      tr.innerHTML = `<td>${inv.invoiceNumber}</td><td>${inv.supplierCode}</td>` +
+        `<td>${inv.invoiceDate.split('T')[0]}</td><td>${Number(inv.amount).toFixed(2)}</td>` +
+        `<td>${inv.importedAtUtc.replace('T', ' ').substring(0, 19)}</td>`;
+      invBody.appendChild(tr);
+    });
+
+    statusMsg.textContent = 'Dashboard up to date.';
+    statusMsg.className = '';
+  } catch (err) {
+    statusMsg.textContent = 'Error: ' + err.message;
+    statusMsg.className = 'error';
+  }
+}
+
+async function loadErrors(runId) {
+  const res = await fetch(`/api/sync/runs/${runId}/errors`);
+  const errors = await res.json();
+  document.getElementById('errorTitle').textContent = `Row Rejection Details (Run #${runId})`;
+  const body = document.getElementById('errorsBody');
+  body.replaceChildren();
+  errors.forEach(e => {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td>${e.lineNumber}</td><td class="error">${e.errorReason}</td><td><code>${e.rawContent}</code></td>`;
+    body.appendChild(tr);
+  });
+  document.getElementById('errorPanel').style.display = 'block';
+}
+
+document.getElementById('refreshBtn').addEventListener('click', loadDashboard);
+document.getElementById('simulateBtn').addEventListener('click', async () => {
+  statusMsg.textContent = 'Simulating CSV drop...';
+  const res = await fetch('/api/sync/simulate-drop', { method: 'POST' });
+  if (res.ok) {
+    await loadDashboard();
+  }
+});
+
+document.getElementById('fixBtn').addEventListener('click', async () => {
+    statusMsg.textContent = 'Submitting correction batch...';
+    const res = await fetch('/api/sync/simulate-fix', { method: 'POST' });
+    if (res.ok) {
+        await loadDashboard();
+    }
+});
+
+
+loadDashboard();
+    </script>
+</body>
+</html>
